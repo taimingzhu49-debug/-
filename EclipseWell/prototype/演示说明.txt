@@ -1,0 +1,23 @@
+光线密室
+
+Windows 演示
+进入 Windows 文件夹，双击 light_room.exe。三个 SFML DLL 与程序放在同一目录。
+
+1  镜面反射
+左键按住镜子右上端，先稍微往下拖，照亮右侧接收器。再往上转过初始角度，照亮左侧接收器。两个都点亮后开门，点亮顺序不限。
+
+2  棱镜折射
+左键按住棱镜内部，垂直向下拖约 100 像素。光经过棱镜后向右上方偏折，照到绿色接收器即可开门。
+
+3  色散分光
+左键按住棱镜内部，垂直向下拖约 100 像素。观察三色光如何偏折，让它们分别照到同色接收器。程序放大了三种颜色的折射率差异以便观察。
+
+按 1、2、3 切换关卡。按 R 重置当前关卡。
+通关截图在 screenshots。源码在 source。
+
+从源码构建
+C++17、CMake 3.16 或更高版本、SFML 2.5 或 2.6。
+Ubuntu 可参考 source 下的实验指导。Windows 可使用 Visual Studio 2022 和对应的 SFML 2.x 开发库。
+进入 source，运行以下命令。Windows 如需指定 SFML，给配置命令加上 -DSFML_DIR=<SFML开发库中的lib/cmake/SFML目录>。
+  cmake -S . -B build
+  cmake --build build --config Release

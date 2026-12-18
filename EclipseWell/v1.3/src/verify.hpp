@@ -1,0 +1,196 @@
+#pragma once
+#include "play.hpp"
+#include "feedback.hpp"
+#include <fstream>
+// 无窗口测试：从实际发布程序加载同一套源码、着色器、字体和运行库。
+namespace arc{
+inline int verify(){
+    std::ofstream out("verification.txt");
+    try{
+        sf::RenderTexture target;
+        if(!target.create(1920,1080,sf::ContextSettings(24,0,4)))return 11;
+        target.setActive(true);
+        out<<glGetString(GL_RENDERER)<<" | "<<glGetString(GL_VERSION)<<std::endl;
+        int samples=0;glGetIntegerv(0x80a9,&samples);
+        out<<"1920 x 1080   MSAA samples "<<samples<<std::endl;
+        GPU gpu;HUD hud;Play g;
+        auto draw=[&](float tm){
+            gpu.detailed=g.rich;gpu.render(target,g.displayed(),g.camera(),g.view.top,tm);
+            hud.paint(target,g,gpu);target.display();
+            if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("OpenGL error");
+        };
+        auto shot=[&](std::string name){
+            draw(0);
+            auto img=target.getTexture().copyToImage();
+            if(!img.saveToFile(name+".png"))throw std::runtime_error("Cannot save frame");
+            out<<name<<"  motor "<<g.w.path.motor<<" low "<<g.w.path.L<<" high "<<g.w.path.U<<std::endl;
+        };
+        bool ok=true;
+        auto check=[&](bool pass,const char* txt){out<<(pass?"OK  ":"FAIL  ")<<txt<<std::endl;ok=ok&&pass;};
+        {
+            Score audio; Play p; short buf[1024];
+            auto runAudio=[&](int blocks){
+                int peak=0;
+                while(blocks--){
+                    audio.render(p,buf,512);
+                    for(short v:buf)peak=std::max(peak,std::abs(int(v)));
+                }
+                return peak;
+            };
+            p.music=p.effects=0;
+            check(runAudio(12)==0,"no noise floor with music off");
+            for(int i=0;i<120;++i){p.w.player.z+=.032f;runAudio(1);}
+            check(audio.stepIndex==3,"distance-driven cadence");
+            runAudio(160);check(runAudio(50)==0,"footsteps stop at rest");
+            p.w.player=World{}.player;runAudio(2);check(audio.stepIndex==3,"teleport does not cause a footstep");
+            p.stepsLevel=0;runAudio(20);audio.preview(2);
+            check(runAudio(84)==0,"independent footstep mute");
+            p.effects=7;runAudio(8);audio.preview(3);
+            check(runAudio(20)>500,"mechanical cue preview audible");
+            p.mute=true;runAudio(12);audio.preview(3);
+            check(runAudio(30)==0,"master mute silences generated cues");
+            p.mute=false;p.pause=true;audio.preview(2);p.stepsLevel=10;check(runAudio(30)==0,"pause silence");
+            p.pause=false;p.volume=p.effects=p.music=10;audio.preview(1);
+            int peak=runAudio(130);
+            check(peak>1000&&peak<31000,"mix within signed PCM range");
+            Checkpoint probe;
+            probe.file=std::filesystem::current_path()/"audio-test"/"slot.dat";
+            probe.options(p,true);Play copy;probe.options(copy,false);
+            check(copy.music==10&&copy.stepsLevel==10&&copy.effects==10,"mixer settings saved and loaded");
+            std::ofstream(probe.file.parent_path()/"settings.dat")<<"4 7 1 0 0";
+            Play legacy;probe.options(legacy,false);
+            check(legacy.volume==4&&legacy.sensitivity==7&&legacy.mute&&!legacy.rich&&legacy.music==5,"legacy five-field preferences load");
+        }
+        auto wait=[&](int n,float walk=0,float angle=0){for(int i=0;i<n;++i)g.step(1.f/60,walk,0,angle);};
+        g.cinema=true;g.title=true;g.row=1;wait(30);shot("title-HD");
+        g.menu=2;g.row=0;shot("options-HD");g.menu=3;shot("chapters-HD");g.menu=0;g.start(false);wait(35);
+        g.toggle();g.revert();check(!g.w.withdrawn,"undo filter");
+        g.stamp=0;shot("start-HD");
+        auto pick=[&](V pos){
+            auto cam=g.view.camera(g.w);V p=cam.project(pos,1920,1080);
+            return g.pick(cam.pointer(p.x,p.y,1920,1080));
+        };
+        check(pick(g.w.rig.plate())==Filter&&pick(g.w.rig.mirror())==Steer,"camera picking");
+        g.swap();g.toggle();wait(190);
+        check(g.w.bridge==1&&g.w.path.L==0,"crossing extended");
+        shot("bridge-HD");g.swap();g.view.yaw=0;g.view.pitch=0;
+        wait(197,1);
+        {Play x;x.saved=Memory::take(g.w);x.ready=true;x.start(true);
+        check(x.saved.stage==1&&x.w.nearLock()&&!x.w.latched&&x.w.bridge==1,"restore far bank brake before latch");}
+        g.interact();wait(100);
+        Memory locked=Memory::take(g.w);
+        check(g.w.latched&&g.w.path.L==1,"on-foot latch unlocks direct beam");
+        g.toggle();g.swap();g.level();wait(100);
+        check(g.w.path.U==0&&!g.w.won,"unmodified aim misses upper sensor");
+        g.debug=true;shot("blocked-HD");wait(64,0,23.f);wait(15);shot("path-HD");
+        check(g.w.path.U>.47f&&g.w.path.L==.5f&&!g.w.won,"both rings active, charging");
+        g.debug=false;wait(285);
+        check(g.w.won&&g.w.dawn==1,"dawn after sustained power");
+        check(g.view.inspect==3&&!g.view.top,"switch to observatory on completion");
+        g.inspect();wait(197,-1);g.view=View{};shot("finish-HD");
+        g.inspect();draw(2);g.inspect();draw(2);g.inspect();wait(20);shot("observatory-HD");g.inspect();
+        check(g.w.won&&g.view.inspect==0,"inspection camera round trip");
+        g.ready=true;g.saved=Memory::take(g.w);
+        Checkpoint test;test.file=std::filesystem::current_path()/"verify-slot.dat";
+        check(test.write(g.saved)&&test.read().stage==3,"write and read isolated completion record");
+        g.saved=test.read();g.start(true);
+        check(g.w.won&&g.view.inspect==3&&g.w.path.U>.4f,"resume completed observation");
+        g.next();wait(49);shot("garden-HD");
+        check(g.w.room==2&&g.w.net.upstream==.475f&&g.w.net.white==.50f,"relay 01 into 02");
+        g.faceFront();wait(196,1);check(g.w.player.x<.59f,"closed frost gate");
+        g.reset();g.swap();g.debug=true;wait(33);shot("spectrum-HD");
+        g.toggle();wait(28,0,-23.f);wait(116);
+        check(g.w.path.L>.23f&&g.w.net.door==1,"red index and powered door");shot("red-HD");
+        g.interact();check(!g.w.net.pin,"remote valve prohibited");
+        g.faceFront();wait(203,1);g.interact();wait(10);
+        check(g.w.net.pin&&g.w.player.x>2.7f,"walk to valve and pin");
+        g.swap();g.toggle();wait(51,0,23.f);wait(11);
+        check(g.w.path.U>.23f&&g.w.net.door==1&&!g.w.won,"blue pump and lock");
+        shot("pump-HD");wait(250);check(g.w.won,"rain completion");
+        g.next();wait(35);shot("orbit-HD");
+        check(g.w.room==3&&g.w.net.rain().U>.23f,"relay 02 into 03");
+        g.swap();g.toggle();wait(67,0,-23);wait(90);
+        check(g.w.path.U==0&&!g.w.won,"blue beam intercepted before pilot");
+        g.toggle();wait(34,0,-23);wait(105);
+        check(g.w.path.U>.22f&&g.w.path.motor>.44f&&g.w.net.shutter==1,"red pilot retracts barrier");
+        g.debug=true;shot("pilot-HD");
+        g.link();g.toggle();wait(23);
+        check(g.w.path.U>0&&g.w.path.U<.18f,"attenuated blue below holding threshold");
+        g.toggle();wait(66);
+        check(!g.w.path.U&&g.w.path.motor>.44f,"live upstream filter interrupts downstream blue");
+        shot("remote-HD");g.toggle();wait(22);shot("restore-HD");g.link();wait(18);
+        check(g.w.path.U>.22f,"remote recovery");
+        g.remember();wait(80,0,23);wait(10);
+        check(g.w.path.U>.22f&&g.w.path.L>.44f&&g.w.path.motor==0&&!g.w.won,"blue holds gate while red transfers");
+        shot("joined-HD");wait(285);check(g.w.won&&g.w.dawn==1,"three-room completion");shot("final-HD");
+        auto cleared=Memory::take(g.w);cleared.unlocked=3;
+        check(test.write(cleared)&&test.read().room==3,"chapter persistence");
+        g.saved=test.read();g.start(true);check(g.w.won&&g.w.path.U>.22f,"final observatory reload");
+        g=Play{};g.ready=true;g.saved=locked;g.start(true);wait(45);check(g.w.latched&&g.w.path.L==1&&g.w.player.x>2,"resume at mechanical latch");
+        g.rich=false;draw(3);g.rich=true;draw(4);check(!g.w.won,"quality preserves state");
+        g.reset();check(g.w.bridge==0&&!g.w.won&&!g.view.top,"reset");
+        g=Play{};g.start(false);wait(44);g.focus();wait(8);g.look(11,4);
+        check(g.panTime==0&&g.walking()&&hud.feedReady,"interruptible focus and live feed");
+        g.toggle();wait(99);shot("guide-bridge");wait(80);
+        g.faceFront();wait(39);wait(197,1);g.focus();wait(72);shot("guide-lock");
+        check(g.atHandle()&&g.walking(),"bridge aligned from entry");
+        g.interact();wait(95);g.focus();wait(80);shot("guide-split");
+        g.toggle();wait(38);g.level();wait(86);g.focus();wait(45);
+        wait(22,0,23);shot("guide-mirror");g.feedMode=2;wait(16);shot("guide-zoom");g.feedMode=1;
+        wait(42,0,23);wait(18);shot("guide-hit");wait(230);
+        check(g.walking()&&g.w.won&&g.monitoring(),"well cleared without forced camera");
+        g.next();wait(50);g.toggle();wait(28,0,-23);wait(120);
+        g.faceFront();wait(48);wait(203,1);g.interact();wait(16);g.toggle();g.focus();wait(87);shot("guide-prism");check(g.foldsBack()&&g.backlight==1,"total internal reflection visible in feed");
+        wait(26,0,23);wait(30);shot("guide-align");wait(25,0,23);wait(100);check(g.walking()&&g.w.won,"garden on foot");
+        g.next();wait(34,0,-23);wait(40);shot("guide-shutter");wait(48);
+        g.toggle();wait(67,0,-23);wait(21);shot("guide-blue");
+        g.toggle();wait(80,0,23);wait(120);check(g.walking()&&g.w.won,"dawn on foot");
+        g=Play{};g.tutorial();wait(50);shot("00-wake");
+        g.interact();g.turn(-14);wait(5);
+        check(!g.w.lever&&g.w.path.parts.empty()&&g.w.rig.yaw==4,"power off and distant actions refused");
+        wait(55,1);g.interact();wait(67,1);wait(20);shot("01-station");
+        g.interact();wait(52);shot("02-turn");
+        g.w.move(X*7);check(g.w.player.x<4.36f,"closed gate prevents crossing");
+        check(g.bench&&g.w.path.parts.size()==2&&g.w.path.U==0,"bench active, beam misses");
+        auto origin=g.w.player;
+        wait(47,1,-23);wait(8);shot("03-reflection");
+        check(g.w.path.U>.9f&&!g.w.latched&&len(g.w.player-origin)<.0001f,"target hit without walking, below hold threshold");
+        g.turn(10);wait(3);check(g.w.stable==0,"lost signal resets timer");g.turn(-10);wait(170);
+        check(!g.bench&&g.w.bridge==1&&g.w.latched,"airlock released, walk restored");shot("04-door");
+        wait(126,1);check(g.w.room==1&&g.w.player.x< -9,"walking into first chapter");
+        g=Play{};g.tutorial();g.chapter(1);check(g.w.room==1&&!g.bench&&!g.w.lever&&g.w.path.parts.size()>0,"skip tutorial to fresh chapter");
+        for(int room=1;room<=3;room++){
+            g.chapter(room);
+            g.w.player=room==1?V{-6.6f,1.72f,0}:room==2?V{-4.3f,1.72f,-4.45f}:V{-5.35f,1.72f,-3.55f};
+            if(room==1){g.level();g.w.latched=true;}
+            if(room==2)g.toggle();
+            wait(125);
+            g.interact();wait(42);
+            check(g.bench&&g.blend==1.f,"nearby calibration entry");
+            shot("bench-"+std::to_string(room));
+            if(room==2){g.toggle();wait(3);shot("bench-blue");}
+            g.interact();wait(42);
+            check(!g.bench&&g.blend==0.f,"calibration exit to first person");
+        }
+        g=Play{};
+        for(int id:{1,2,3}){
+        g.chapter(id);
+        out<<"Chamber "<<id<<": ";
+        std::vector<float> dt;
+        for(int i=0;i<75;i++){
+            sf::Clock clock;
+            g.look(1.2f,0);wait(1);draw(i*.016f);glFinish();
+            if(i>=15)dt.push_back(clock.getElapsedTime().asSeconds()*1000.f);
+        }
+        std::sort(dt.begin(),dt.end());
+        out<<"60 rotating offscreen frames, milliseconds. median "<<dt[30]<<" p95 "<<dt[56]<<" max "<<dt.back()<<std::endl;
+        }
+        for(auto s:{sf::Vector2u{960,540},sf::Vector2u{1280,800},sf::Vector2u{2560,1440},sf::Vector2u{3840,2160}}){
+            if(!target.create(s.x,s.y,sf::ContextSettings(24)))throw std::runtime_error("resize");
+            g.swap();draw(2);
+            out<<s.x<<" x "<<s.y<<" "; check(target.getSize()==s,"resize and swap camera");
+        }
+        return ok?0:12;
+    }catch(std::exception&e){out<<e.what()<<std::endl;return 10;}
+}
+}

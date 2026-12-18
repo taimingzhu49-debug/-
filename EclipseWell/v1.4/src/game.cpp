@@ -1,0 +1,251 @@
+#include "verify.hpp"
+#include "feedback.hpp"
+#include <memory>
+SFML_DEFINE_DISCRETE_GPU_PREFERENCE
+using namespace arc;
+int main(int argc,char**argv)try{
+    SetProcessDPIAware();
+    if(argc==2&&std::string(argv[1])=="--verify")return arc::verify();
+    using K=sf::Keyboard;using E=sf::Event;
+    auto desktop=sf::VideoMode::getDesktopMode();
+    unsigned fit=std::min({1440u,unsigned(desktop.width*.84f),unsigned(desktop.height*.80f*16.f/9)});
+    sf::Vector2u normal{fit,fit*9/16};
+    bool full=false;
+    sf::RenderWindow win;
+    std::unique_ptr<GPU> gpu;
+    auto create=[&]{
+        gpu.reset();
+        auto res=full?desktop:sf::VideoMode(normal.x,normal.y);
+        win.create(res,L"长夜复明    /    追光  1.4",full?sf::Style::None:sf::Style::Default,sf::ContextSettings(24,0,4,3,3));
+        if(!win.isOpen())throw std::runtime_error("OpenGL window creation failed");
+        if(full)win.setPosition({0,0});
+        win.setKeyRepeatEnabled(false);win.setFramerateLimit(60);
+        win.setMouseCursorGrabbed(false);win.setMouseCursorVisible(true);
+        gpu=std::make_unique<GPU>();
+    };
+    create();
+    Play g;HUD hud;Feedback audio;
+    Checkpoint save;
+    bool right=false,drag=false,active=true;sf::Vector2i prev;
+    auto title=[&]{
+        int unlock=g.unlocked;
+        g=Play{};g.title=true;save.options(g,false);g.saved=save.read();
+        g.ready=g.saved.stage>0;g.unlocked=std::max(unlock,g.saved.unlocked);g.row=g.ready?0:1;
+        right=drag=false;
+    };
+    title();
+    auto persist=[&]{
+        if(g.demo||g.title||!g.w.room)return;
+        auto m=Memory::take(g.w);m.unlocked=g.unlocked;
+        
+        g.saved=m;
+        if(!save.write(m))g.say("无法写入检查点。请检查本地目录权限。");
+    };
+    auto begin=[&](int id,bool demo,bool resume){
+        g.demo=demo;
+        if(resume)g.start(true);else g.chapter(id);
+        g.menu=0;right=drag=false;g.resetAsk=0;g.ready=false;
+        if(demo)g.say("独立演示    /    不覆盖个人存档");
+        else if(!resume)persist();
+    };
+    auto menu=[&](int change){
+        int i=g.row;
+        if(!g.menu){
+            if(i==0&&g.ready)begin(1,false,true);
+            if(i==1){if(g.ready&&g.resetAsk<=0){g.resetAsk=3;return true;}begin(0,false,false);}
+            if(i==2||i==3){g.menu=i-1;g.row=0;}
+            if(i==4){g.menu=3;g.row=0;}
+            if(i==5)return false;
+        }else if((g.menu==1||g.menu==3)&&i<3){
+            if(i<g.unlocked||g.menu==3)begin(i+1,true,false);
+        }else if(g.menu==2&&i<7){
+            if(i==0){g.volume=std::clamp(g.volume+change,0,10);g.mute=false;}
+            if(i>=1&&i<=3){int& bus=i==1?g.music:i==2?g.stepsLevel:g.effects;bus=std::clamp(bus+change,0,10);g.mute=false;}
+            if(i>=1&&i<=3)audio.score.preview(i);
+            if(i==4)g.sensitivity=std::clamp(g.sensitivity+change,1,10);
+            if(i==5)g.rich=!g.rich;
+            if(i==6)g.cinema=!g.cinema;
+            save.options(g,true);
+        }else {g.row=g.menu+1;g.menu=0;}
+        return true;
+    };
+    // focus and drag are always local to the visible window.
+
+    sf::Clock clock;
+    float sum=0,tm=0,fps=0;
+    while(win.isOpen()){
+        float dt=std::clamp(clock.restart().asSeconds(),.00001f,.08f);
+        if(g.title){g.resetAsk-=dt;if(g.menu||g.row!=1)g.resetAsk=0;}
+        fps=fps?fps*.94f+.06f/dt:1/dt;
+        sf::Event e;
+        while(win.pollEvent(e)){
+            if(e.type==E::Closed){persist();return 0;}
+            if(e.type==E::LostFocus||e.type==E::GainedFocus||e.type==E::Resized||e.type==E::MouseLeft){
+                if(e.type==E::LostFocus){active=false;g.pause=!g.title;}
+                if(e.type==E::GainedFocus)active=true;
+                if(e.type==E::Resized&&!full&&(e.size.width<640||e.size.height<400)&&e.size.width&&e.size.height)
+                    win.setSize({std::max(640u,e.size.width),std::max(400u,e.size.height)});
+                right=drag=false;
+            }
+            if(!active)continue;
+            if(e.type==E::KeyPressed){
+                auto k=e.key.code;
+                if(k==K::Escape){if(g.trace.open()&&!g.pause){g.study();right=drag=false;continue;}if(g.title){if(!g.menu)return 0;g.row=g.menu+1;g.menu=0;continue;}if(g.bench&&!g.pause)g.bench=false;else g.pause=!g.pause;right=drag=false;continue;}
+                if(k==K::F11){
+                    if(!full)normal=win.getSize();full=!full;right=drag=false;
+                    create();active=true;clock.restart();break;
+                }
+                if(k==K::M){g.mute=!g.mute;save.options(g,true);g.say(g.mute?"声音已关":"声音已开");continue;}
+                if(k==K::F4){g.rich=!g.rich;save.options(g,true);g.say(g.rich?"精细反射":"流畅模式    /    关闭二次绘制");continue;}
+                if(k==K::C){g.cinema=!g.cinema;save.options(g,true);g.say(g.cinema?"通关时切至观测窗":"通关时保留当前视角");continue;}
+                if(g.title){
+                    int n=!g.menu?6:g.menu==2?8:4;
+                    if(k==K::Up||k==K::Down)g.row=(g.row+(k==K::Up?n-1:1))%n;
+                    if(k==K::L){begin(1,true,false);g.study();continue;}
+                    if(k==K::P){begin(0,true,false);continue;}
+                    if(k==K::D){g.menu=3;g.row=0;}
+                    if(k==K::N){g.menu=0;g.row=1;menu(1);}
+                    if(k==K::Enter||((k==K::Left||k==K::Right)&&g.menu==2&&g.row<7)){
+                        if(!menu(k==K::Left?-1:1))return 0;
+                    }
+                    continue;
+                }
+                if(g.pause&&k==K::Enter){persist();title();continue;}
+                if(!g.pause&&k==K::L){right=drag=false;g.study();continue;}
+                if(g.trace.open()){
+                    if(g.pause)continue;
+                    if(k==K::Q&&g.trace.routes.size()>1)g.trace.branch();
+                    if(k==K::Space)g.trace.play();
+                    if(k==K::Right||k==K::Left)g.trace.seek(g.trace.cursor+(k==K::Right?1:-1));
+                    continue;
+                }
+                if(g.w.won&&k==K::Enter){
+                    right=drag=false;
+                    if(g.w.room==3){persist();title();}
+                    else {g.next();persist();}
+                    continue;
+                }
+                if(k==K::R){
+                    if(g.resetAsk>0){g.reset();persist();right=drag=false;}
+                    else{g.resetAsk=2.5f;g.ui=true;g.pause=false;g.say(g.demo?"再次按 R 从头演示":"再次按 R 重置本章，保留章节解锁");}
+                    continue;
+                }
+                if(g.pause)continue;
+                if(k==K::F5){g.angles=!g.angles;g.ui=true;continue;}
+                if(!g.w.room){
+                    if(k==K::Enter){g.chapter(1);persist();drag=right=false;}
+                    if(k==K::Tab){g.swap();drag=right=false;}
+                    if(k==K::E){g.interact();drag=right=false;}
+                    if(k==K::F&&!g.bench)g.faceFront();
+                    if(k==K::F2)g.ui=!g.ui;
+                    continue;
+                }
+                if(g.bench&&(k==K::F||k==K::B||k==K::G||k==K::T))continue;
+                if(k==K::V){g.link();right=drag=false;}
+                if(k==K::Z)g.revert();
+                if(k==K::Left||k==K::Right)g.remember();
+                if(k==K::Tab){g.swap();drag=right=false;}
+                if(k==K::I){g.inspect();drag=right=false;}
+                if(k==K::B&&g.walking()){g.feedMode=g.feedMode?0:1;drag=false;}
+                if(k==K::T){g.focus();drag=right=false;}
+                if(k==K::G&&g.walking()){g.feedMode=g.feedMode==1?2:1;g.ui=true;drag=false;}
+                if(k==K::F){g.faceFront();drag=right=false;}
+                if(k==K::F2)g.ui=!g.ui;
+                if(k==K::F3){g.ui=true;g.debug=!g.debug;}
+                if(k==K::Q){g.toggle();}
+                if(k==K::Space){g.level();}
+                if(k==K::E){g.interact();right=drag=false;}
+                if(k==K::H){g.hints=(g.hints+1)%4;g.stamp=0;g.ui=true;}
+            }
+            if(g.title){
+                bool click=e.type==E::MouseButtonPressed&&e.mouseButton.button==sf::Mouse::Left;
+                if(click||e.type==E::MouseMoved){
+                    auto size=win.getSize();float s=std::min(size.x/1280.f,size.y/720.f);
+                    if(s<=0)continue;
+                    float x=((click?e.mouseButton.x:e.mouseMove.x)-size.x*.072f)/s;
+                    float y=((click?e.mouseButton.y:e.mouseMove.y)-size.y*.5f)/s+91;
+                    if(x>=0&&x<348&&y>=0&&int(y/(g.menu==2?42:53))<(!g.menu?6:g.menu==2?8:4)&&fmodf(y,g.menu==2?42.f:53.f)<(g.menu==2?37:45)){
+                        g.row=int(y/(g.menu==2?42:53));if(click&&!menu(x<269?-1:1))return 0;
+                    }
+                }
+                continue;
+            }
+            if(g.pause)continue;
+            if(g.trace.open()){
+                if(e.type==E::MouseWheelScrolled)g.trace.seek(g.trace.cursor+(e.mouseWheelScroll.delta<0?1:-1));
+                if(e.type==E::MouseButtonPressed){
+                    if(e.mouseButton.button==sf::Mouse::Right)g.study();
+                    else if(e.mouseButton.button==sf::Mouse::Left){
+                        auto sz=win.getSize();float u=std::min(sz.x/1280.f,sz.y/720.f);
+                        if(u<=0)continue;
+                        float x=e.mouseButton.x/u,y=(float(sz.y)-e.mouseButton.y)/u;
+                        if(y>51&&y<122){
+                            int stop=int(std::round((x-96)/(sz.x/u-192)*g.trace.count()));
+                            if(stop<=0){g.trace.cursor=0;g.trace.clock=0;g.trace.playing=true;}
+                            else g.trace.seek(stop-1);
+                        }
+                        else g.trace.play();
+                    }
+                }
+                continue;
+            }
+            if(e.type==E::MouseWheelScrolled&&g.view.top)
+                g.view.dist=std::clamp(g.view.dist-e.mouseWheelScroll.delta,8.f,28.f);
+            if(e.type==E::MouseButtonPressed){
+                prev={e.mouseButton.x,e.mouseButton.y};
+                if(e.mouseButton.button==sf::Mouse::Right)right=true;
+                if(e.mouseButton.button==sf::Mouse::Left){
+                    auto window=win.getSize();float unitScale=std::min(window.x/1280.f,window.y/720.f);
+                    if(unitScale<=0)continue;
+                    if(g.bench){drag=true;g.remember();continue;}
+                    if(!g.w.room){if(g.nearby())g.interact();continue;}
+                    if(g.monitoring()&&hud.feedReady&&g.feedRect(window.x/unitScale,window.y/unitScale).contains(prev.x/unitScale,prev.y/unitScale)){
+                        g.feedMode=g.feedMode==1?2:1;drag=false;continue;
+                    }
+                    Ray r=g.camera().pointer(float(prev.x),float(prev.y),float(win.getSize().x),float(std::max(1u,win.getSize().y)));
+                    Part p=g.pick(r);drag=p==Steer||p==SteerB;
+                    if(drag&&g.w.room==3&&!g.remote)g.chosen=p==Steer?1:2;
+                    if(p==Filter)g.toggle();
+                    if(p==Handle)g.interact();
+                    if(p==Steer&&g.w.room==1)g.say("左右拖动调镜    /    空格切换高度");
+                    if(drag)g.remember();
+                }
+            }
+            if(e.type==E::MouseButtonReleased){
+                if(e.mouseButton.button==sf::Mouse::Right)right=false;
+                if(e.mouseButton.button==sf::Mouse::Left)drag=false;
+            }
+            if(e.type==E::MouseMoved){
+                sf::Vector2i p{e.mouseMove.x,e.mouseMove.y};auto delta=p-prev;prev=p;
+                if(right)g.look(float(delta.x),float(delta.y));
+                else if(drag)g.turn(delta.x*g.sensitivity*.2f*(K::isKeyPressed(K::LShift)?.017f:.116f));
+            }
+        }
+        if(!active||!win.hasFocus()||!win.getSize().x||!win.getSize().y){sf::sleep(sf::milliseconds(48));continue;}
+        auto held=[](K::Key k){return K::isKeyPressed(k)?1.f:0.f;};
+        int roomBefore=g.w.room;
+        int checkpointBefore=g.saved.stage;
+        sum+=dt;
+        while(sum>=1.f/60){
+            g.step(1.f/60,held(K::W)-held(K::S),held(K::D)-held(K::A),
+                (held(K::Right)-held(K::Left))*(held(K::LShift)?3.f:23.f));
+            sum-=1.f/60;
+        }
+        if(roomBefore==0&&g.w.room==1){persist();right=drag=false;}
+        auto progress=Memory::take(g.w);
+        if(!g.demo&&!g.title&&progress.stage!=checkpointBefore&&(progress.stage||g.w.player.x< -1.85f)){
+            persist();
+            if(progress.stage==2&&g.w.room==1)g.say("桥锁已扣合    /    检查点已保存");
+        }
+        if(!g.pause)tm+=dt;
+        auto sz=win.getSize();g.aspect=float(sz.x)/std::max(1u,sz.y);
+        auto c=g.camera();
+        auto xy=sf::Mouse::getPosition(win);
+        g.hovering=(!g.title&&!g.view.inspect&&xy.x>=0&&xy.y>=0&&unsigned(xy.x)<sz.x&&unsigned(xy.y)<sz.y)?
+            g.pick(c.pointer(float(xy.x),float(xy.y),float(sz.x),float(sz.y))):None;
+        audio.pump(g);gpu->detailed=g.rich;
+        gpu->render(win,g.displayed(),c,g.view.top,tm);
+        hud.paint(win,g,*gpu,fps);win.display();
+    }
+    return 0;
+}catch(const std::exception&e){MessageBoxA(nullptr,e.what(),"Eclipse Well",MB_ICONERROR|MB_OK);return 1;}

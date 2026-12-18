@@ -1,0 +1,8 @@
+两张图片均为本项目使用内置图像生成工具制作的原创素材。
+chamber.png 用作启动页插画。deck.png 用作游戏场景的地板纹理。
+
+chamber.png 提示词
+Use case: stylized-concept. Original widescreen cinematic title-screen environment art for an indie 3D optics puzzle game called Light Room, landscape 16:9. High-end architectural game key art, a cavernous underground optical research vault, ivory ceramic instrumentation, graphite ribbed chamber, suspended gimbal mirror assembly and a thin warm gold laser passing through the right-hand machinery, fine cyan accents, subtle haze, realistic surface detail and dramatic controlled light. Compose the identifiable equipment almost entirely in the RIGHT two thirds, with a dark, calm navy-black uninterrupted LEFT third for in-engine typography. No text, no logos, no characters, no recognizable existing game assets, no HUD. Moody cinematic shot, crisp and restrained.
+
+deck.png 提示词
+Use case: stylized-concept. Square seamless tileable game albedo texture for an optical research station floor. Perfectly top-down orthographic flat image of 4 by 4 graphite-gray industrial composite floor tiles, each broad plate lightly worn with micro scratches, narrow dark seams, occasional tiny flush fasteners, understated anisotropic brushed metal. Neutral cool grays, subtle contrast. Edges repeat seamlessly. Uniform diffuse lighting, no highlights, no strong shadow, no perspective, no lettering, no hazard symbols or logos. Intended to be sampled as an original repeating terrain texture inside a 3D game.
